@@ -25,6 +25,11 @@ label.chk input{accent-color:#7fb2d9;width:17px;height:17px;vertical-align:-3px}
 .card{background:rgba(30,51,66,.35);backdrop-filter:blur(8px);border:1px solid rgba(200,215,225,.27);border-radius:14px;padding:8px}
 .card img{width:100%;display:block;border-radius:8px}
 .card a{color:rgba(145,184,214,.95);font-size:16px;display:block;margin-top:6px;word-break:break-all}
+.imgwrap{position:relative}
+.cells{position:absolute;inset:0;display:grid}
+.cell{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.cell.hl{outline:3px solid #ffd76a;outline-offset:-3px;background:rgba(255,215,106,.18)}
+.cell.src{outline:3px solid #7fb2d9;outline-offset:-3px;background:rgba(127,178,217,.18)}
 .txtgrid{display:flex;flex-direction:column;gap:8px}
 .stkgrid{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
 .stkbtn{position:relative;width:88px;height:88px;padding:6px;margin:0;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.82)}
@@ -156,8 +161,9 @@ details.panel[open]>summary::after{transform:rotate(180deg)}
 <div class=panel>
 <label class=btn>选图片（可多选）<input id=f type=file accept="image/*" multiple hidden></label>
 <button id=regen style=display:none>确认修改，重新生成预览</button>
+<button id=shuffle style=display:none>随机打乱顺序</button>
 <button id=all class=ghost style=display:none>全部下载</button>
-<div class=sub>改完上面的设置，点「确认修改，重新生成预览」，不用重新选图。</div>
+<div class=sub>改完上面的设置，点「确认修改，重新生成预览」，不用重新选图。拼图模式下：点「随机打乱顺序」只在本版格子内洗牌；长摁预览图里的一小格拖到另一格，松手就交换（也只在本版内）。</div>
 </div>
 <div id=status class=sub></div><div class=grid id=grid></div>
 <script>
@@ -309,15 +315,61 @@ async function makeBlob(c,fmt){
   }
   return canvasBlob(cur,0.85);
 }
-function addCard(url,name,sizeMB){
+function addCard(url,name,sizeMB,pageInfo){
   results.push({url,name});
   const card=document.createElement('div');card.className='card';
-  card.innerHTML='<img src="'+url+'"><a href="'+url+'" download="'+name+'">下载 '+name+(sizeMB?'（'+sizeMB+'MB）':'')+'</a>';
+  card.innerHTML='<div class=imgwrap><img src="'+url+'"></div><a href="'+url+'" download="'+name+'">下载 '+name+(sizeMB?'（'+sizeMB+'MB）':'')+'</a>';
   document.getElementById('grid').appendChild(card);
+  if(pageInfo) attachDrag(card.querySelector('.imgwrap'),pageInfo);
 }
-async function addBlob(c,fmt,name){
+async function addBlob(c,fmt,name,pageInfo){
   const blob=await makeBlob(c,fmt);
-  addCard(URL.createObjectURL(blob),name,(blob.size/1048576).toFixed(1));
+  addCard(URL.createObjectURL(blob),name,(blob.size/1048576).toFixed(1),pageInfo);
+}
+// 长摁小格拖动交换：只在本版（pageInfo.start 起 per 格）内
+function attachDrag(wrap,info){
+  const cells=document.createElement('div');cells.className='cells';
+  cells.style.gridTemplateColumns='repeat('+info.cols+',1fr)';
+  cells.style.gridTemplateRows='repeat('+info.rows+',1fr)';
+  const cellEls=[];
+  for(let i=0;i<info.per;i++){
+    const d=document.createElement('div');d.className='cell';d.dataset.i=i;
+    cells.appendChild(d);cellEls.push(d);
+  }
+  wrap.appendChild(cells);
+  let timer=null,src=-1,dst=-1,active=false;
+  function cellAt(e){
+    const r=cells.getBoundingClientRect();
+    const cx=Math.floor((e.clientX-r.left)/r.width*info.cols);
+    const cy=Math.floor((e.clientY-r.top)/r.height*info.rows);
+    if(cx<0||cy<0||cx>=info.cols||cy>=info.rows)return -1;
+    return cy*info.cols+cx;
+  }
+  function clearHl(){cellEls.forEach(d=>d.classList.remove('hl','src'));}
+  cells.addEventListener('pointerdown',e=>{
+    src=cellAt(e);dst=src;active=false;
+    if(src<0||info.start+src>=loadedImgs.length)return;
+    timer=setTimeout(()=>{active=true;clearHl();cellEls[src].classList.add('src');if(navigator.vibrate)navigator.vibrate(30);},350);
+  });
+  cells.addEventListener('pointermove',e=>{
+    if(!active)return;
+    e.preventDefault();
+    dst=cellAt(e);clearHl();
+    if(src>=0)cellEls[src].classList.add('src');
+    if(dst>=0&&dst!==src&&info.start+dst<loadedImgs.length)cellEls[dst].classList.add('hl');
+  });
+  function end(e){
+    clearTimeout(timer);
+    if(active&&src>=0&&dst>=0&&dst!==src&&info.start+dst<loadedImgs.length){
+      const a=info.start+src,b=info.start+dst;
+      [loadedImgs[a],loadedImgs[b]]=[loadedImgs[b],loadedImgs[a]];
+      render();
+    }
+    active=false;src=-1;dst=-1;clearHl();
+  }
+  cells.addEventListener('pointerup',end);
+  cells.addEventListener('pointercancel',end);
+  cells.addEventListener('contextmenu',e=>e.preventDefault());
 }
 
 // ---- 贴纸：内置三张（白底已抠干净）+ 可自助导入，导入的存浏览器里下次还在 ----
@@ -500,12 +552,13 @@ async function render(){
       ctx.lineWidth=Math.max(3,fs*0.035);
       ctx.strokeText(L,lx,ly);
       ctx.restore();}
-      await addBlob(c,fmt,'秃秃拼图-'+L+'.'+ext);
+      await addBlob(c,fmt,'秃秃拼图-'+L+'.'+ext,{start,per,cols,rows});
     }
   }
   status.textContent='好了，共 '+results.length+' 张。改上面的设置后点「确认修改，重新生成预览」就行，不用重新选图。';
   document.getElementById('all').style.display='inline-block';
   document.getElementById('regen').style.display='inline-block';
+  document.getElementById('shuffle').style.display=(mode.indexOf('grid')===0)?'inline-block':'none';
 }
 document.getElementById('f').addEventListener('change',async e=>{
   const files=[...e.target.files]; if(!files.length)return;
@@ -514,6 +567,19 @@ document.getElementById('f').addEventListener('change',async e=>{
   render();
 });
 document.getElementById('regen').addEventListener('click',render);
+document.getElementById('shuffle').addEventListener('click',()=>{
+  const mode=document.getElementById('mode').value;
+  if(!loadedImgs||mode.indexOf('grid')!==0)return;
+  const per=mode==='grid4'?4:mode==='grid9'?9:mode==='grid12'?12:16;
+  for(let start=0;start<loadedImgs.length;start+=per){
+    const end=Math.min(start+per,loadedImgs.length);
+    for(let i=end-1;i>start;i--){
+      const j=start+Math.floor(Math.random()*(i-start+1));
+      [loadedImgs[i],loadedImgs[j]]=[loadedImgs[j],loadedImgs[i]];
+    }
+  }
+  render();
+});
 document.getElementById('all').addEventListener('click',async()=>{
   for(const r of results){const a=document.createElement('a');a.href=r.url;a.download=r.name;a.click();await new Promise(s=>setTimeout(s,400));}
 });
