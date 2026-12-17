@@ -43,6 +43,7 @@ details.panel>summary::-webkit-details-marker{display:none}
 details.panel>summary::after{content:'▾';color:rgba(145,184,214,.9);transition:transform .2s}
 details.panel[open]>summary::after{transform:rotate(180deg)}
 .secbody{padding:2px 14px 14px;border-top:1px solid rgba(200,215,225,.15)}
+.cellbtns{display:grid;gap:6px}.cellbtn{width:42px;height:42px;padding:0;margin:0;font-size:16px;border-radius:8px}.cellbtn.on{background:#7fb2d9;color:#071129;font-weight:700}
 .txtgrid label{font-size:14px;color:rgba(220,228,238,.75);display:flex;flex-direction:column;gap:3px}.txtgrid input{padding:8px 10px;font-size:16px;width:100%}
 </style></head><body>
 <h1>秃秃 · 批量水印拼图版</h1>
@@ -135,13 +136,15 @@ details.panel[open]>summary::after{transform:rotate(180deg)}
 <summary>贴纸（卖掉/没有了标记）</summary>
 <div class=secbody>
 <div class=row><label class=chk><input id=stickerOn type=checkbox> 启用贴纸</label></div>
-<div class=sub>点选一张贴纸，会贴到每一格上。只贴某几格的话，在下面填格子编号。</div>
+<div class=sub>点选一张贴纸。只贴某几格的话，点下面编号按钮（再点取消）；一个都不点＝每格都贴。单张已拼好的图，先选「贴纸按几格分」。</div>
 <div id=stkGrid class=stkgrid></div>
 <div class=row>
 <label class=btn>导入贴纸（可多选）<input id=stickerFile type=file accept="image/*" multiple hidden></label>
 <label class=chk><input id=removeWhite type=checkbox checked> 导入时抠掉白底</label>
 </div>
-<div class=row><span>贴哪几格</span><input id=stickerCells type=text placeholder="空着=每格都贴，如 1,3,5" style="flex:1 1 180px"></div>
+<div class=row id=stickerGridRow><span>贴纸按几格分</span><select id=stickerGrid><option value="1x1" selected>整图（1格）</option><option value="2x2">2×2</option><option value="3x3">3×3</option><option value="4x3">4×3</option><option value="4x4">4×4</option></select></div>
+<div class=sub id=stickerGridHint></div>
+<div class=row><span>贴哪几格</span><div id=stickerCellBtns class=cellbtns></div><input id=stickerCells type=text placeholder="空着=每格都贴，如 1,3,5" style="flex:1 1 130px"></div>
 <div class=row><span>大小</span><input id=stickerSize type=range min=20 max=100 value=80><span id=stickerSizeVal>80%</span></div>
 <div class=row><span>位置</span><select id=stickerPos><option value=center>居中</option><option value=tl>左上</option><option value=tr>右上</option><option value=bl>左下</option><option value=br>右下</option></select>
 <span>不透明度</span><input id=stickerOpacity type=range min=30 max=100 value=100><span id=stickerOpacityVal>100%</span></div>
@@ -434,12 +437,59 @@ document.getElementById('stickerFile').addEventListener('change',async e=>{
   if(loadedImgs)render();
   e.target.value='';
 });
+
+function parseStickerCells(total){
+  const raw=document.getElementById('stickerCells').value.trim();
+  if(!raw)return [];
+  const set=[...new Set(raw.split(/[,，、\s]+/).map(v=>parseInt(v,10)).filter(v=>!isNaN(v)&&v>=1&&(!total||v<=total)))];
+  return set.sort((a,b)=>a-b);
+}
+function stickerDims(){
+  const mode=document.getElementById('mode').value;
+  if(mode==='single'){
+    const v=(document.getElementById('stickerGrid')||{}).value||'1x1';
+    const [c,r]=v.split('x').map(Number);
+    return [c||1,r||1];
+  }
+  if(mode==='grid4'||mode==='pre4')return [2,2];
+  if(mode==='grid9'||mode==='pre9')return [3,3];
+  if(mode==='grid12'||mode==='pre12')return [4,3];
+  return [4,4];
+}
+function renderStickerCellBtns(){
+  const box=document.getElementById('stickerCellBtns'); if(!box)return;
+  const mode=document.getElementById('mode').value;
+  const row=document.getElementById('stickerGridRow'), hint=document.getElementById('stickerGridHint');
+  if(row)row.style.display=(mode==='single')?'flex':'none';
+  const [cols,rows]=stickerDims(), total=cols*rows;
+  if(hint)hint.textContent=(mode==='single')
+    ? (total===1?'现在按整图贴一张。图本身是拼好的几宫格，就选上面对应的格数，再点编号。':'已按 '+cols+'×'+rows+' 分格，点编号选贴哪几格；一个都不点＝每格都贴。')
+    : '当前模式已按格贴，编号和图里的格子一一对应；一个都不点＝每格都贴。';
+  const sel=parseStickerCells(total);
+  box.style.gridTemplateColumns='repeat('+cols+',42px)';
+  box.innerHTML='';
+  for(let i=1;i<=total;i++){
+    const b=document.createElement('button'); b.type='button'; b.className='cellbtn'+(sel.includes(i)?' on':''); b.textContent=i;
+    b.addEventListener('click',()=>{
+      let cur=parseStickerCells(total);
+      cur=cur.includes(i)?cur.filter(v=>v!==i):[...cur,i].sort((a,b2)=>a-b2);
+      document.getElementById('stickerCells').value=cur.join(',');
+      renderStickerCellBtns(); saveSettings();
+    });
+    box.appendChild(b);
+  }
+}
+function drawStickerSingle(ctx,w,h){
+  const [cols,rows]=stickerDims(), cw=w/cols, ch=h/rows;
+  for(let i=0;i<cols*rows;i++)drawSticker(ctx,(i%cols)*cw,Math.floor(i/cols)*ch,cw,ch,i+1);
+}
 function drawSticker(ctx,x,y,w,h,n){
   if(!document.getElementById('stickerOn').checked)return;
-  const cells=document.getElementById('stickerCells').value.trim();
-  if(cells){
-    const set=cells.split(/[,，、\s]+/).map(v=>parseInt(v,10)).filter(v=>!isNaN(v));
+  const rawCells=document.getElementById('stickerCells').value.trim();
+  if(rawCells){
+    const set=parseStickerCells(0);
     if(set.length&&!set.includes(n))return;
+    if(!set.length)return;
   }
   const st=stickers.find(s=>s.id===selectedStickerId)||stickers[0];
   if(!st)return;
@@ -465,6 +515,10 @@ for(const [rid,vid] of [['stickerSize','stickerSizeVal'],['stickerOpacity','stic
   document.getElementById(rid).addEventListener('input',e=>{document.getElementById(vid).textContent=e.target.value+'%';});
 }
 renderStickerPicker();
+renderStickerCellBtns();
+document.getElementById('mode').addEventListener('change',renderStickerCellBtns);
+document.getElementById('stickerGrid').addEventListener('change',renderStickerCellBtns);
+document.getElementById('stickerCells').addEventListener('input',renderStickerCellBtns);
 
 async function render(){
   if(!loadedImgs||!loadedImgs.length)return;
@@ -513,7 +567,7 @@ async function render(){
       if(wmGu)drawGuofeng(ctx,0,0,cw,ch);
       if(wmX)drawX(ctx,0,0,cw,ch);
       if(useNum)drawNum(ctx,0,0,cw,ch,i+1);
-      drawSticker(ctx,0,0,cw,ch,i+1);
+      drawStickerSingle(ctx,cw,ch);
       await addBlob(c,fmt,'秃秃-'+(i+1)+'.'+ext);
     }
   }else{
@@ -585,7 +639,7 @@ document.getElementById('all').addEventListener('click',async()=>{
 });
 
 // ---- 设置自动保存：下次打开同一文件，文字/颜色/花纹/模式都还在 ----
-const SETTING_IDS=['mode','fmt','targetMB','ratio','letter','letterColor','numColor','wmGu','wmX','num','stickerOn','stickerCells','stickerSize','stickerPos','stickerOpacity','removeWhite','tTopSmall','tTop','tLeft','tRight','tBotSmall','tBot','tSeal','tX','motif','xstyle'];
+const SETTING_IDS=['mode','fmt','targetMB','ratio','letter','letterColor','numColor','wmGu','wmX','num','stickerOn','stickerGrid','stickerCells','stickerSize','stickerPos','stickerOpacity','removeWhite','tTopSmall','tTop','tLeft','tRight','tBotSmall','tBot','tSeal','tX','motif','xstyle'];
 function saveSettings(){
   try{
     const data={};
@@ -602,6 +656,7 @@ function restoreSettings(){
 }
 restoreSettings();
 renderStickerPicker();
+renderStickerCellBtns();
 for(const [rid,vid] of [['stickerSize','stickerSizeVal'],['stickerOpacity','stickerOpacityVal']]){document.getElementById(vid).textContent=document.getElementById(rid).value+'%';}
 document.addEventListener('input',saveSettings);
 document.addEventListener('change',saveSettings);
