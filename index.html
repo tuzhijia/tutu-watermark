@@ -485,12 +485,9 @@ function drawStickerSingle(ctx,w,h){
 }
 function drawSticker(ctx,x,y,w,h,n){
   if(!document.getElementById('stickerOn').checked)return;
-  const rawCells=document.getElementById('stickerCells').value.trim();
-  if(rawCells){
-    const set=parseStickerCells(0);
-    if(set.length&&!set.includes(n))return;
-    if(!set.length)return;
-  }
+  const [sc,sr]=stickerDims();
+  const set=parseStickerCells(sc*sr);
+  if(set.length&&!set.includes(n))return;
   const st=stickers.find(s=>s.id===selectedStickerId)||stickers[0];
   if(!st)return;
   const im=stickerImg(st);
@@ -516,8 +513,16 @@ for(const [rid,vid] of [['stickerSize','stickerSizeVal'],['stickerOpacity','stic
 }
 renderStickerPicker();
 renderStickerCellBtns();
-document.getElementById('mode').addEventListener('change',renderStickerCellBtns);
-document.getElementById('stickerGrid').addEventListener('change',renderStickerCellBtns);
+function pruneStickerCells(){
+  const [cols,rows]=stickerDims();
+  document.getElementById('stickerCells').value=parseStickerCells(cols*rows).join(',');
+}
+function updateShuffleBtn(){
+  const mode=document.getElementById('mode').value;
+  document.getElementById('shuffle').style.display=(loadedImgs&&mode.indexOf('grid')===0)?'inline-block':'none';
+}
+document.getElementById('mode').addEventListener('change',()=>{pruneStickerCells();renderStickerCellBtns();updateShuffleBtn();saveSettings();});
+document.getElementById('stickerGrid').addEventListener('change',()=>{pruneStickerCells();renderStickerCellBtns();saveSettings();});
 document.getElementById('stickerCells').addEventListener('input',renderStickerCellBtns);
 
 async function render(){
@@ -583,7 +588,6 @@ async function render(){
         if(start+i>=imgs.length){
           ctx.fillStyle=document.getElementById('emptyFill').value;
           ctx.fillRect(x,y,cw,ch);
-          drawSticker(ctx,x,y,cw,ch,i+1);
           continue;
         }
         drawCover(ctx,imgs[start+i],x,y,cw,ch);
@@ -612,7 +616,7 @@ async function render(){
   status.textContent='好了，共 '+results.length+' 张。改上面的设置后点「确认修改，重新生成预览」就行，不用重新选图。';
   document.getElementById('all').style.display='inline-block';
   document.getElementById('regen').style.display='inline-block';
-  document.getElementById('shuffle').style.display=(mode.indexOf('grid')===0)?'inline-block':'none';
+  updateShuffleBtn();
 }
 document.getElementById('f').addEventListener('change',async e=>{
   const files=[...e.target.files]; if(!files.length)return;
@@ -639,7 +643,7 @@ document.getElementById('all').addEventListener('click',async()=>{
 });
 
 // ---- 设置自动保存：下次打开同一文件，文字/颜色/花纹/模式都还在 ----
-const SETTING_IDS=['mode','fmt','targetMB','ratio','letter','letterColor','numColor','wmGu','wmX','num','stickerOn','stickerGrid','stickerCells','stickerSize','stickerPos','stickerOpacity','removeWhite','tTopSmall','tTop','tLeft','tRight','tBotSmall','tBot','tSeal','tX','motif','xstyle'];
+const SETTING_IDS=['mode','fmt','targetMB','ratio','emptyFill','showLetter','letter','letterColor','numColor','wmGu','wmX','num','stickerOn','stickerGrid','stickerCells','stickerSize','stickerPos','stickerOpacity','removeWhite','tTopSmall','tTop','tLeft','tRight','tBotSmall','tBot','tSeal','tX','motif','xstyle'];
 function saveSettings(){
   try{
     const data={};
@@ -655,6 +659,7 @@ function restoreSettings(){
   }catch(err){}
 }
 restoreSettings();
+pruneStickerCells();
 renderStickerPicker();
 renderStickerCellBtns();
 for(const [rid,vid] of [['stickerSize','stickerSizeVal'],['stickerOpacity','stickerOpacityVal']]){document.getElementById(vid).textContent=document.getElementById(rid).value+'%';}
